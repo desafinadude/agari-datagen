@@ -348,8 +348,11 @@ function generateDummyValue(field, propDetails, plan = {}, constraint = null, fo
     if (propType === 'array') {
         const items = propDetails.items || {};
         if (items.enum) {
-            const shuffled = [...items.enum].sort(() => 0.5 - Math.random());
-            return shuffled.slice(0, randInt(1, Math.min(3, items.enum.length)));
+            // Some schemas list a value twice; the platform rejects a list
+            // that repeats one, so pick from the distinct values.
+            const options = [...new Set(items.enum)];
+            const shuffled = options.sort(() => 0.5 - Math.random());
+            return shuffled.slice(0, randInt(1, Math.min(3, options.length)));
         }
         const count = randInt(1, 3);
         return Array.from({ length: count }, () => pickText(field, ctx));
@@ -768,10 +771,20 @@ function planRows(numRows, schema, stem, hierarchyMap, constraints = {}) {
     }
 
     let isolateCounter = 0;
+    const usedIsolateIds = new Set();
     function newIsolateId() {
+        // A fresh id: the platform rejects a TSV that repeats one. Random
+        // draws are retried; once the number space is crowded the row
+        // counter is appended.
         isolateCounter += 1;
         const template = (patterns.byField || {}).isolate_id || '{stem}-{nnnn}';
-        return expandPattern(template, 'isolate_id', { stem });
+        let candidate = expandPattern(template, 'isolate_id', { stem });
+        for (let attempt = 1; usedIsolateIds.has(candidate) && attempt < 50; attempt += 1) {
+            candidate = expandPattern(template, 'isolate_id', { stem });
+        }
+        if (usedIsolateIds.has(candidate)) candidate = `${candidate}-${isolateCounter}`;
+        usedIsolateIds.add(candidate);
+        return candidate;
     }
 
     function makeProfile(kind) {
